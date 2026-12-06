@@ -1405,6 +1405,7 @@ mod tests {
 				}),
 			];
 			let stream = VerifiedRRStream {
+				verified_nsecs: Vec::new(),
 				verified_rrs: rrs.iter().collect(),
 				valid_from: 0, expires: u64::MAX, max_cache_ttl: 0,
 			};
@@ -1440,6 +1441,7 @@ mod tests {
 		];
 		for (rrs, query) in [(cname_cycle, "a.example.com."), (self_dname, "cyc.example.com.")] {
 			let stream = VerifiedRRStream {
+				verified_nsecs: Vec::new(),
 				verified_rrs: rrs.iter().collect(),
 				valid_from: 0, expires: u64::MAX, max_cache_ttl: 0,
 			};
