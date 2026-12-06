@@ -78,6 +78,7 @@ where Keys: IntoIterator<Item = &'a DnsKey> {
 				13 => crypto::hash::Hasher::sha256(),
 				14 => crypto::hash::Hasher::sha384(),
 				15 => crypto::hash::Hasher::sha512(),
+				18 => crypto::hash::Hasher::raw(),
 				_ => return Err(ValidationError::UnsupportedAlgorithm),
 			};
 
@@ -128,6 +129,8 @@ where Keys: IntoIterator<Item = &'a DnsKey> {
 				13 => crypto::secp256r1::validate_ecdsa(&dnskey.pubkey, &sig.signature, hash.as_ref())
 					.map_err(|_| ValidationError::Invalid),
 				14 => crypto::secp384r1::validate_ecdsa(&dnskey.pubkey, &sig.signature, hash.as_ref())
+					.map_err(|_| ValidationError::Invalid),
+				18 => crypto::mldsa::validate_mldsa44(&dnskey.pubkey, &sig.signature, hash.as_ref())
 					.map_err(|_| ValidationError::Invalid),
 				// TODO: 15 => ED25519
 				_ => return Err(ValidationError::UnsupportedAlgorithm),
@@ -356,7 +359,11 @@ pub fn verify_rr_stream_with_anchors<'a>(inp: &'a [RR], anchors: &[DS]) -> Resul
 	let mut earliest_expiry = u64::MAX;
 	let mut min_ttl = u32::MAX;
 	let mut rrsig_sets_validated = 0;
-	'next_zone: while zone == "." || !pending_ds_sets.is_empty() {
+	// A proof that ends in the root zone (no child DS, as an attester zone does)
+	// must validate the root exactly once; upstream looped until the step limit.
+	let mut root_done = false;
+	'next_zone: while !root_done || !pending_ds_sets.is_empty() {
+		root_done = true;
 		let next_ds_set;
 		if let Some((next_zone, ds_set)) = pending_ds_sets.pop() {
 			next_ds_set = Some(ds_set);

@@ -22,6 +22,7 @@
 pub mod bigint;
 mod ec;
 pub mod hash;
+pub mod mldsa;
 pub mod rsa;
 pub mod secp256r1;
 pub mod secp384r1;

@@ -15,6 +15,8 @@ mod imp {
 		Sha256(<Sha256 as Hash>::Engine),
 		Sha384(<Sha384 as Hash>::Engine),
 		Sha512(<Sha512 as Hash>::Engine),
+		/// No hashing: collects the message for schemes that sign it whole (ML-DSA).
+		Raw(alloc::vec::Vec<u8>),
 	}
 
 	pub(crate) enum HashResult {
@@ -22,6 +24,7 @@ mod imp {
 		Sha256(Sha256),
 		Sha384(Sha384),
 		Sha512(Sha512),
+		Raw(alloc::vec::Vec<u8>),
 	}
 
 	impl AsRef<[u8]> for HashResult {
@@ -31,6 +34,7 @@ mod imp {
 				HashResult::Sha256(hash) => hash.as_ref(),
 				HashResult::Sha384(hash) => hash.as_ref(),
 				HashResult::Sha512(hash) => hash.as_ref(),
+				HashResult::Raw(msg) => msg.as_ref(),
 			}
 		}
 	}
@@ -40,6 +44,7 @@ mod imp {
 		pub(crate) fn sha256() -> Hasher { Hasher::Sha256(Sha256::engine()) }
 		pub(crate) fn sha384() -> Hasher { Hasher::Sha384(Sha384::engine()) }
 		pub(crate) fn sha512() -> Hasher { Hasher::Sha512(Sha512::engine()) }
+		pub(crate) fn raw() -> Hasher { Hasher::Raw(alloc::vec::Vec::new()) }
 
 		pub(crate) fn update(&mut self, buf: &[u8]) {
 			match self {
@@ -47,6 +52,7 @@ mod imp {
 				Hasher::Sha256(hasher) => hasher.input(buf),
 				Hasher::Sha384(hasher) => hasher.input(buf),
 				Hasher::Sha512(hasher) => hasher.input(buf),
+				Hasher::Raw(msg) => msg.extend_from_slice(buf),
 			}
 		}
 
@@ -56,6 +62,7 @@ mod imp {
 				Hasher::Sha256(hasher) => HashResult::Sha256(Sha256::from_engine(hasher)),
 				Hasher::Sha384(hasher) => HashResult::Sha384(Sha384::from_engine(hasher)),
 				Hasher::Sha512(hasher) => HashResult::Sha512(Sha512::from_engine(hasher)),
+				Hasher::Raw(msg) => HashResult::Raw(msg),
 			}
 		}
 	}
