@@ -249,6 +249,9 @@ pub struct VerifiedRRStream<'a> {
 	/// These are not valid unless the current UNIX time is between [`Self::valid_from`] and
 	/// [`Self::expires`].
 	pub verified_rrs: Vec<&'a RR>,
+	/// The verified [`NSec`] records, which [`Self::verified_rrs`] leaves out. See
+	/// [`Self::nsec_proves_no_data`].
+	pub verified_nsecs: Vec<&'a NSec>,
 	/// The latest [`RRSig::inception`] of all the [`RRSig`]s validated to verify
 	/// [`Self::verified_rrs`].
 	///
@@ -568,15 +571,37 @@ pub fn verify_rr_stream_with_anchors<'a>(inp: &'a [RR], anchors: &[DS]) -> Resul
 		return Err(ValidationError::Invalid);
 	}
 
+	let verified_nsecs = res.iter()
+		.filter_map(|rr| if let RR::NSec(nsec) = rr { Some(nsec) } else { None }).collect();
 	res.retain(|rr| rr.ty() != NSec::TYPE && rr.ty() != NSec3::TYPE);
 
 	Ok(VerifiedRRStream {
+		verified_nsecs,
 		verified_rrs: res, valid_from: latest_inception, expires: earliest_expiry,
 		max_cache_ttl: min_ttl,
 	})
 }
 
 impl<'a> VerifiedRRStream<'a> {
+	/// Returns true if the verified records include an NSEC record proving that `name` exists
+	/// but has no records of type `ty` (a "no data" denial, which is also what an online signer
+	/// returns for a name that does not exist).
+	///
+	/// An NSEC record at a delegation point (NS without SOA) comes from the parent zone and says
+	/// nothing about the child's data, so it is not accepted. Neither is one that lists a CNAME.
+	/// Denials that rely on a covering NSEC range, or on NSEC3, are not recognized.
+	///
+	/// You MUST still check that the current UNIX time is between
+	/// [`VerifiedRRStream::valid_from`] and [`VerifiedRRStream::expires`].
+	pub fn nsec_proves_no_data(&self, name: &Name, ty: u16) -> bool {
+		self.verified_nsecs.iter().any(|nsec| {
+			&nsec.name == name
+				&& !nsec.types.contains_type(ty)
+				&& !nsec.types.contains_type(CName::TYPE)
+				&& !(nsec.types.contains_type(NS::TYPE) && !nsec.types.contains_type(6))
+		})
+	}
+
 	/// Given a name, resolve any [`CName`] records and return any verified records which were
 	/// pointed to by the original name.
 	///

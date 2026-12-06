@@ -219,7 +219,6 @@ fn handle_response(resp: &[u8], proof: &mut Vec<u8>, rrsig_key_names: &mut Vec<N
 	let questions = read_u16(&mut read).map_err(|()| ProofBuildingError::InvalidResponse)?;
 	if questions != 1 { return Err(ProofBuildingError::InvalidResponse); }
 	let answers = read_u16(&mut read).map_err(|()| ProofBuildingError::InvalidResponse)?;
-	if answers == 0 { return Err(ProofBuildingError::InvalidResponse); }
 	let authorities = read_u16(&mut read).map_err(|()| ProofBuildingError::InvalidResponse)?;
 	let _additional = read_u16(&mut read).map_err(|()| ProofBuildingError::InvalidResponse)?;
 
@@ -239,6 +238,7 @@ fn handle_response(resp: &[u8], proof: &mut Vec<u8>, rrsig_key_names: &mut Vec<N
 		if let RR::RRSig(rrsig) = rr { rrsig_key_names.push(rrsig.key_name); }
 	}
 
+	let mut wrote_denial = false;
 	for _ in 0..authorities {
 		// Only include records from the authority section if they are NSEC/3 (or signatures
 		// thereover). We don't care about NS records here.
@@ -255,8 +255,13 @@ fn handle_response(resp: &[u8], proof: &mut Vec<u8>, rrsig_key_names: &mut Vec<N
 		}
 		write_rr(&rr, ttl, proof);
 		min_ttl = cmp::min(min_ttl, ttl);
+		wrote_denial = true;
 		if let RR::RRSig(rrsig) = rr { rrsig_key_names.push(rrsig.key_name); }
 	}
+
+	// An empty answer is useful only as a signed "no such data" response,
+	// which carries NSEC/NSEC3 records in the authority section.
+	if answers == 0 && !wrote_denial { return Err(ProofBuildingError::InvalidResponse); }
 
 	Ok(min_ttl)
 }

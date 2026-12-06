@@ -1,6 +1,6 @@
 //! DNSSEC algorithm 18 (ML-DSA-44, draft-westerbaan-dnssec-mldsa-04).
 
-use dnssec_prover::rr::{DnsKey, Name, RRSig, Txt, TxtBytes, DS, RR};
+use dnssec_prover::rr::{DnsKey, NSec, NSecTypeMask, Name, RRSig, Txt, TxtBytes, DS, RR};
 use dnssec_prover::ser::{parse_rr_stream, write_rr};
 use dnssec_prover::validation::{verify_rr_stream, verify_rr_stream_with_anchors};
 use ml_dsa::{KeyExport, Keypair, MlDsa44, SignatureEncoding, Signer, SigningKey};
@@ -56,6 +56,7 @@ fn sign(rrs: &mut Vec<RR>, ty: u16, owner: &Name, key_tag: u16) -> RRSig {
 		match rr {
 			RR::Txt(r) => write_rr(r, ttl, &mut data),
 			RR::DnsKey(r) => write_rr(r, ttl, &mut data),
+			RR::NSec(r) => write_rr(r, ttl, &mut data),
 			_ => unreachable!(),
 		}
 	}
@@ -127,5 +128,65 @@ fn altered_signature_is_rejected() {
 	for rr in rrs.iter_mut() {
 		if let RR::RRSig(sig) = rr { if sig.ty == 16 { sig.signature[100] ^= 1; } }
 	}
+	assert!(verify_rr_stream_with_anchors(&rrs, &[anchor]).is_err());
+}
+
+/// A signed "no data" answer from a root-only zone: an NSEC at the name
+/// itself listing only RRSIG and NSEC.
+fn denial_proof(types: &[u16]) -> (Vec<u8>, DS, Name) {
+	let key = dnskey(".");
+	let owner = Name::try_from("_browserid.example.com.").unwrap();
+	let nsec = NSec {
+		name: owner.clone(),
+		next_name: b"\0._browserid.example.com.".to_vec(),
+		types: NSecTypeMask::from_types(types),
+	};
+	let mut nsecs = vec![RR::NSec(nsec.clone())];
+	let nsec_sig = sign(&mut nsecs, 47, &owner, key.key_tag());
+	let mut keys = vec![RR::DnsKey(key.clone())];
+	let key_sig = sign(&mut keys, 48, &key.name, key.key_tag());
+	let mut proof = Vec::new();
+	write_rr(&nsec, 300, &mut proof);
+	write_rr(&nsec_sig, 300, &mut proof);
+	write_rr(&key, 300, &mut proof);
+	write_rr(&key_sig, 300, &mut proof);
+	(proof, ds_for(&key), owner)
+}
+
+#[test]
+fn nsec_no_data_denial() {
+	let (proof, anchor, owner) = denial_proof(&[46, 47]);
+	let rrs = parse_rr_stream(&proof).unwrap();
+	let v = verify_rr_stream_with_anchors(&rrs, &[anchor.clone()]).expect("valid denial");
+	assert!(v.nsec_proves_no_data(&owner, 16));
+	// It says nothing about other names, and nothing about types it lists.
+	assert!(!v.nsec_proves_no_data(&Name::try_from("_browserid.example.org.").unwrap(), 16));
+	assert!(!v.nsec_proves_no_data(&owner, 47));
+	assert!(v.resolve_name(&owner).iter().all(|rr| !matches!(rr, RR::Txt(_))));
+	// Not valid under another anchor.
+	assert!(verify_rr_stream(&rrs).is_err());
+
+	// A positive answer is not a denial.
+	let (proof, anchor, owner) = root_only_proof();
+	let rrs = parse_rr_stream(&proof).unwrap();
+	assert!(!verify_rr_stream_with_anchors(&rrs, &[anchor]).unwrap().nsec_proves_no_data(&owner, 16));
+}
+
+#[test]
+fn nsec_that_lists_the_type_a_cname_or_a_delegation_is_not_a_denial() {
+	for types in [&[16u16, 46, 47][..], &[5, 46, 47], &[2, 46, 47]] {
+		let (proof, anchor, owner) = denial_proof(types);
+		let rrs = parse_rr_stream(&proof).unwrap();
+		let v = verify_rr_stream_with_anchors(&rrs, &[anchor]).expect("valid");
+		assert!(!v.nsec_proves_no_data(&owner, 16), "{types:?}");
+	}
+}
+
+#[test]
+fn altered_denial_is_rejected() {
+	let (mut proof, anchor, _) = denial_proof(&[46, 47]);
+	let i = proof.windows(7).position(|w| w == b"example").unwrap();
+	proof[i] = b'f';
+	let rrs = parse_rr_stream(&proof).unwrap();
 	assert!(verify_rr_stream_with_anchors(&rrs, &[anchor]).is_err());
 }

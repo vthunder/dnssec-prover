@@ -22,6 +22,12 @@ Used by [sbo](https://github.com/vthunder/sbo) and
    until the step limit when a proof had no delegation below the root, and
    failed with `ValidationCountLimited`. The root is now validated once.
 
+4. **Signed "no data" answers.** `ProofBuilder` accepts a response with an
+   empty answer section and NSEC records in the authority section, and
+   `VerifiedRRStream::nsec_proves_no_data(name, type)` reports whether a
+   verified NSEC at the name proves the type is absent. Covering-range
+   and NSEC3 denials are not recognized.
+
 ## Not carried over
 
 Upstream's Wycheproof vector files and its HTTP proof-server binary.
